@@ -110,6 +110,8 @@ class SynthDriver(SynthDriver):
         self._variation = 50
         self._gap = 50
         self._cache = OrderedDict()
+        self._rtf = 0.5            # seconds of work per second of speech (measured while speaking)
+        self._spc = 0.075          # seconds of speech per character (measured)
         self._gen = 0
         self._playEnd = 0.0
         self._notifier = _Notifier()
@@ -359,6 +361,9 @@ class SynthDriver(SynthDriver):
         return voice, v
 
     def _speakText(self, text, P, gen):
+        """Speak the text in pieces. The first piece is short (sound starts early); each next piece is as long
+        as can be calculated while the sound already queued is playing, so that nothing is cut in the middle.
+        If the computer is slower than the speech, the first sound waits until the rest can be finished in time."""
         np = self._np
         speed = 2.0 ** ((P["rate"] - 50) / 35.0)
         ratio = 2.0 ** ((P["pitch"] - 50) / 100.0)
@@ -367,10 +372,35 @@ class SynthDriver(SynthDriver):
         pause_scale = P["gap"] / 50.0
         cancelled = lambda: gen != self._gen
         base = common.load_voice(P["voice"])
-        first = True
-        for piece, pause in base.pieces(text):
-            if cancelled():
+        est_total = len(text) * self._spc / speed
+        need = 0.0 if self._rtf * 1.15 <= 1.0 else max(0.0, est_total * (1.0 - 1.0 / (self._rtf * 1.15)))
+        held, made, started = [], 0.0, False
+        rest, first = text, True
+
+        def emit(rate, pcm, g):
+            nonlocal made, started
+            if started:
+                self._feedFloat(rate, pcm, g)
                 return
+            held.append((rate, pcm, g))
+            made += len(pcm) / float(rate)
+            if made >= need:
+                for r, p_, g_ in held:
+                    self._feedFloat(r, p_, g_)
+                del held[:]
+                started = True
+
+        while rest and not cancelled():
+            if first:
+                max_chars = 36
+            else:
+                lead = max(0.0, self._playEnd - time.time()) if started else made
+                max_chars = int(max(0.5, lead) * 0.85 / (max(0.15, self._rtf) * self._spc / speed))
+                max_chars = max(30, min(150, max_chars))
+            piece, pause, rest = base.take(rest, max_chars)
+            first = False
+            if not piece:
+                continue
             voice_id, v = self._voiceFor(P["voice"], piece)
             key = (voice_id, piece, round(speed / ratio, 3), round(var, 2), round(ratio, 3))
             pcm = self._cache.get(key)
@@ -387,7 +417,10 @@ class SynthDriver(SynthDriver):
                         pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
                     secs = len(pcm) / float(v.sample_rate)
                     if secs > 0.3:
-                        log.info("Ninada TTS: %.1f s of speech made in %.2f s" % (secs, time.time() - t0))
+                        took = time.time() - t0
+                        self._rtf = 0.6 * self._rtf + 0.4 * (took / secs)
+                        self._spc = 0.7 * self._spc + 0.3 * (secs * speed / max(1, len(piece)))
+                        log.info("Ninada TTS: %.1f s of speech made in %.2f s" % (secs, took))
                     if cancelled():
                         return
                     self._diskPut(key, pcm)
@@ -397,7 +430,10 @@ class SynthDriver(SynthDriver):
                     self._cache.popitem(last=False)
             except Cancelled:
                 return
-            self._feedFloat(v.sample_rate, pcm, gain)
-            gap = (pause if pause else 0.0) * pause_scale / max(0.6, speed ** 0.5)
+            emit(v.sample_rate, pcm, gain)
+            gap = pause * pause_scale / max(0.6, speed ** 0.5)
             if gap > 0 and not cancelled():
-                self._feedFloat(v.sample_rate, v.silence(gap, seed=len(piece)), 1.0)
+                emit(v.sample_rate, v.silence(gap, seed=len(piece)), 1.0)
+        if held and not cancelled():
+            for r, p_, g_ in held:
+                self._feedFloat(r, p_, g_)

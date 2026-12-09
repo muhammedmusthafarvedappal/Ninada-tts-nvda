@@ -101,7 +101,34 @@ class NinadaVoice(object):
         n = int(seconds * self.sample_rate)
         return self._room(num_samples=n, seed=seed) if n > 0 else self.np.zeros(0, dtype=self.np.float32)
 
-    # sentences and clauses: a short first piece (sound starts early), longer ones afterwards
+    @staticmethod
+    def take(text, max_chars):
+        """Cut the next piece (at most max_chars long, at a sentence end, a comma or a space) off the text.
+        Returns (piece, pause in seconds, the rest)."""
+        text = text.strip()
+        if len(text) <= max_chars:
+            cut = len(text)
+        else:
+            window = text[:max_chars + 1]
+            cut = -1
+            for pos in range(len(window) - 1, 17, -1):                  # a sentence end first
+                if window[pos - 1] in ".!?\u0964\u0965;:\n":
+                    cut = pos
+                    break
+            if cut < 0:
+                for pos in range(len(window) - 1, 17, -1):              # then a comma
+                    if window[pos - 1] in ",\u060c":
+                        cut = pos
+                        break
+            if cut < 0:
+                sp = window.rfind(" ", 18)
+                cut = sp if sp > 0 else max_chars
+        piece = text[:cut].strip()
+        end = piece[-1:] if piece else ""
+        pause = 0.14 if end in ".!?\u0964\u0965" else (0.08 if end in ";:\n" else (0.0 if end == "," else 0.0))
+        return piece, pause, text[cut:].strip()
+
+    # (old) sentences and clauses: a short first piece (sound starts early), longer ones afterwards
     @staticmethod
     def pieces(text, first=44, limit=150):
         out = []

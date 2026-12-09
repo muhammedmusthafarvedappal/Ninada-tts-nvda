@@ -1,0 +1,4 @@
+1.0.1 (changes since 1.0.0):
+- ninada.py: _speakText speaks in pieces that grow with the queued sound and waits a little before the first sound on a slow computer; speed and speech-per-character are measured.
+- voice.py: new function take().
+- manifest.ini (version), readme.html.
