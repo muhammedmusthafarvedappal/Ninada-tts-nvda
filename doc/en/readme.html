@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ninada TTS</title></head>
+<body>
+<h1>Ninada TTS for NVDA</h1>
+<p>Neural voices for Indian languages, made with <a href="https://github.com/hemanth/ninada">Ninada</a> by Hemanth HM (code under the MIT licence, included in this add-on in the folder <code>synthDrivers/_ninada/ninada_pkg</code> with its licence file; the model weights are under CC-BY-4.0, <a href="https://huggingface.co/gnumanth/ninada">huggingface.co/gnumanth/ninada</a>). The voices run offline with ONNX. Languages: English (Indian accent), Hindi, Malayalam, Tamil, Telugu, Kannada, Marathi, Bengali, Gujarati, Punjabi, Odia and Sanskrit, each with a male and a female voice. The small "mobile" models are used (about 22 MB each).</p>
+<h2>First use</h2>
+<ol>
+<li>NVDA menu, Tools, <strong>Ninada voices</strong>.</li>
+<li>Type in the <strong>Search</strong> box (for example "malayalam" or "female"), choose a voice in the list and press <strong>Download</strong>. The first download also fetches numpy and onnxruntime (about 20 MB); a window shows the percent.</li>
+<li>NVDA settings, Speech, choose <strong>Ninada TTS (Indian languages)</strong> and the voice.</li>
+</ol>
+<h2>Settings</h2>
+<p>Voice, rate, pitch, volume, <em>voice variation</em> (how lively the voice is) and <em>sentence pause length</em>. If the text contains words of another Ninada language (for example English words in Malayalam text) and that language's voice of the same gender is downloaded, it speaks them.</p>
+<h2>Speed</h2>
+<ul>
+<li>The voice is made ready when NVDA starts.</li>
+<li>The first piece of a text is short, so that sound starts early; the next sentence is calculated while the first one plays (NVDA is told a sentence is finished as soon as its sound is queued, the method of the Google TTS add-on).</li>
+<li>Sentences that were spoken before come at once from memory and from a cache on the disk (up to 300 MB).</li>
+<li>An announcement that NVDA sends in several parts ("Desktop", "list") is spoken as one text.</li>
+</ul>
+<h2>Your downloads stay</h2>
+<p>Removing or updating the add-on does not delete the voices; they stay in the folder NinadaTTS in the NVDA settings folder. Delete a voice in the voice manager, or delete that folder, to free the space.</p>
+<p>Telegram: <a href="https://t.me/nvda11blindsexp11">https://t.me/nvda11blindsexp11</a></p>
+</body></html>
