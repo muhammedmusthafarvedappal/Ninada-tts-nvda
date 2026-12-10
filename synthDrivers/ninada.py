@@ -15,7 +15,9 @@ from logHandler import log
 from speech.commands import BreakCommand, CharacterModeCommand, IndexCommand, LangChangeCommand
 from synthDriverHandler import SynthDriver, VoiceInfo, synthDoneSpeaking, synthIndexReached
 
-from ._ninada import common
+from concurrent.futures import ThreadPoolExecutor
+
+from ._ninada import common, english, espeak_fallback, scripts
 from ._ninada.voice import Cancelled
 
 
@@ -110,6 +112,12 @@ class SynthDriver(SynthDriver):
         self._variation = 50
         self._gap = 50
         self._cache = OrderedDict()
+        self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ninada-espeak")
+        self._computeLock = threading.Lock()      # one calculation at a time (speech goes before preparation)
+        self._lastSpeak = 0.0
+        self._prefillBusy = False
+        self._stopPrefill = False
+        self._prefilled = None
         self._rtf = 0.5            # seconds of work per second of speech (measured while speaking)
         self._spc = 0.075          # seconds of speech per character (measured)
         self._gen = 0
@@ -176,6 +184,10 @@ class SynthDriver(SynthDriver):
 
     # ------------------------------------------------------------------ speaking
     def speak(self, speechSequence):
+        self._lastSpeak = time.time()
+        if self._prefillBusy:                       # real speech goes first: stop the background preparation
+            self._stopPrefill = True
+            common.abort_running()
         gen = self._gen
         P = {"voice": self._voice, "rate": self._rate, "pitch": self._pitch, "vol": self._volume,
              "var": self._variation, "gap": self._gap}
@@ -236,6 +248,7 @@ class SynthDriver(SynthDriver):
         self._q.put(None)
         self._notifier.stop()
         self._thread.join(3)
+        self._pool.shutdown(wait=False)
         with self._playerLock:
             if self._player:
                 try:
@@ -302,6 +315,10 @@ class SynthDriver(SynthDriver):
             self._trimDiskCache()
             v = common.load_voice(voice_id)
             v.synth("a", 1.0, 1.0)
+            en = "en" + ("_female" if v.gender == "female" else "")
+            if v.lang != "en" and en in common.installed():       # English words and numbers use it: have it ready
+                common.load_voice(en).synth("a", 1.0, 1.0)
+            self._prefillLoop(voice_id)
         except Exception:
             log.error("Ninada TTS: preparing %s failed" % voice_id, exc_info=True)
 
@@ -350,21 +367,82 @@ class SynthDriver(SynthDriver):
             pass
 
     # ---- text -> sound
-    def _voiceFor(self, voice, piece):
-        """The voice for the piece: the language Ninada finds in the text, in the same gender, if downloaded."""
-        v = common.load_voice(voice)
-        lang = v.target_lang(piece)
-        if lang != v.lang:
-            other = lang + ("_female" if v.gender == "female" else "")
-            if other in common.installed():
-                return other, common.load_voice(other)
-        return voice, v
+    _COMMON = ("a b c d e f g h i j k l m n o p q r s t u v w x y z 0 1 2 3 4 5 6 7 8 9 "
+               "space enter tab escape shift control alt delete backspace home end page up down left right "
+               "button edit list item menu window dialog link heading checked unchecked selected not selected "
+               "expanded collapsed blank disabled read only desktop documents downloads pictures music videos "
+               "this PC network recycle bin start search apps settings taskbar clock volume close minimize "
+               "maximize restore file folder open save cancel ok yes no apply help new copy paste cut undo redo "
+               "name date size type tree view toolbar status bar combo box check box radio button slider "
+               "progress bar document page table row column cell unavailable busy loading error warning").split()
+
+    def _suffix(self, base):
+        return "_female" if base.gender == "female" else ""
+
+    def _voiceForLang(self, base, lang):
+        """(voice id or 'espeak', voice) that speaks a piece of this language for the chosen voice."""
+        if lang == base.lang or lang is None:
+            return base.voice_id, base
+        other = lang + self._suffix(base)
+        if other in common.installed():
+            return other, common.load_voice(other)
+        if lang == "en" and espeak_fallback.available():          # no Ninada English voice: NVDA's own eSpeak
+            return "espeak", None
+        return base.voice_id, base
+
+    def _getPcm(self, voice_id, v, text, speed, ratio, var, cancelled, blocking=True):
+        """float32 sound of the text (None = nothing to say, False = could not start now)."""
+        np = self._np
+        key = (voice_id, text, round(speed / ratio, 3), round(var, 2), round(ratio, 3))
+        pcm = self._cache.get(key)
+        if pcm is None:
+            pcm = self._diskGet(key)
+        if pcm is None:
+            if voice_id != "espeak" and not self._computeLock.acquire(blocking):
+                return False
+            try:
+                t0 = time.time()
+                if voice_id == "espeak":
+                    res = espeak_fallback.speak(text, speed / ratio, 1.0)
+                    if not res:
+                        return None
+                    rate, raw = res
+                    pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+                    n = max(2, int(len(pcm) * 24000.0 / rate))
+                    pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
+                    pcm *= 0.9 / max(0.05, float(np.abs(pcm).max()))
+                    sr = 24000
+                else:
+                    pcm = v.synth(text, speed / ratio, var, cancelled)
+                    if pcm is None:
+                        return None
+                    sr = v.sample_rate
+                if abs(ratio - 1.0) > 0.01 and voice_id != "espeak":
+                    n = max(2, int(len(pcm) / ratio))
+                    pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
+                secs = len(pcm) / float(sr)
+                if secs > 0.3 and voice_id != "espeak" and not self._prefillBusy:
+                    took = time.time() - t0
+                    self._rtf = 0.6 * self._rtf + 0.4 * (took / secs)
+                    self._spc = 0.7 * self._spc + 0.3 * (secs * speed / max(1, len(text)))
+                    log.info("Ninada TTS: %.1f s of speech made in %.2f s" % (secs, took))
+            finally:
+                if voice_id != "espeak":
+                    self._computeLock.release()
+            if cancelled():
+                return None
+            self._diskPut(key, pcm)
+        self._cache[key] = pcm
+        self._cache.move_to_end(key)
+        while len(self._cache) > 80:
+            self._cache.popitem(last=False)
+        return pcm
 
     def _speakText(self, text, P, gen):
-        """Speak the text in pieces. The first piece is short (sound starts early); each next piece is as long
-        as can be calculated while the sound already queued is playing, so that nothing is cut in the middle.
-        If the computer is slower than the speech, the first sound waits until the rest can be finished in time."""
-        np = self._np
+        """Speak the text in pieces: the first is short (sound starts early), each next one is as long as can be
+        calculated while the sound already queued plays. Words of another language (English inside Malayalam
+        text, numbers) are spoken by that language's voice. A slow computer waits a little before the first
+        sound, and then speaks on without stopping."""
         speed = 2.0 ** ((P["rate"] - 50) / 35.0)
         ratio = 2.0 ** ((P["pitch"] - 50) / 100.0)
         var = max(0.0, P["var"] / 50.0)
@@ -384,56 +462,95 @@ class SynthDriver(SynthDriver):
                 return
             held.append((rate, pcm, g))
             made += len(pcm) / float(rate)
-            if made >= need:
+            queued = max(0.0, self._playEnd - time.time())            # sound of the earlier text is still playing
+            if made + queued >= need:
                 for r, p_, g_ in held:
                     self._feedFloat(r, p_, g_)
                 del held[:]
                 started = True
 
         while rest and not cancelled():
-            if first:
+            queued = max(0.0, self._playEnd - time.time())
+            if first and queued < 0.3:
                 max_chars = 36
             else:
-                lead = max(0.0, self._playEnd - time.time()) if started else made
+                lead = queued if started or first else made + queued
                 max_chars = int(max(0.5, lead) * 0.85 / (max(0.15, self._rtf) * self._spc / speed))
                 max_chars = max(30, min(150, max_chars))
-            piece, pause, rest = base.take(rest, max_chars)
             first = False
+            piece, pause, rest = base.take(rest, max_chars)
             if not piece:
                 continue
-            voice_id, v = self._voiceFor(P["voice"], piece)
-            key = (voice_id, piece, round(speed / ratio, 3), round(var, 2), round(ratio, 3))
-            pcm = self._cache.get(key)
-            if pcm is None:
-                pcm = self._diskGet(key)
-            try:
-                if pcm is None:
-                    t0 = time.time()
-                    pcm = v.synth(piece, speed / ratio, var, cancelled)
-                    if pcm is None:
-                        continue
-                    if abs(ratio - 1.0) > 0.01:
-                        n = max(2, int(len(pcm) / ratio))
-                        pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
-                    secs = len(pcm) / float(v.sample_rate)
-                    if secs > 0.3:
-                        took = time.time() - t0
-                        self._rtf = 0.6 * self._rtf + 0.4 * (took / secs)
-                        self._spc = 0.7 * self._spc + 0.3 * (secs * speed / max(1, len(piece)))
-                        log.info("Ninada TTS: %.1f s of speech made in %.2f s" % (secs, took))
-                    if cancelled():
-                        return
-                    self._diskPut(key, pcm)
-                self._cache[key] = pcm
-                self._cache.move_to_end(key)
-                while len(self._cache) > 60:
-                    self._cache.popitem(last=False)
-            except Cancelled:
-                return
-            emit(v.sample_rate, pcm, gain)
+            jobs = []                              # (voice id, voice, text, finished sound or a running job)
+            for lang, seg in scripts.split_languages(piece, base.lang):
+                if not seg.strip() or cancelled():
+                    continue
+                if lang == "en":
+                    seg = english.prepare(seg)         # acronyms are spelled: NVDA -> en vee dee ay
+                voice_id, v = self._voiceForLang(base, lang)
+                if voice_id == "espeak":               # made by another program, at the same time as the rest
+                    jobs.append((voice_id, v, self._pool.submit(self._getPcm, voice_id, v, seg, speed, ratio, var,
+                                                                   cancelled)))
+                else:
+                    jobs.append((voice_id, v, seg))
+            for voice_id, v, job in jobs:
+                if cancelled():
+                    break
+                try:
+                    pcm = job.result() if voice_id == "espeak" else self._getPcm(voice_id, v, job, speed, ratio, var,
+                                                                                  cancelled)
+                except Cancelled:
+                    return
+                if pcm is None or pcm is False:
+                    continue
+                emit(24000 if voice_id == "espeak" else v.sample_rate, pcm, gain)
             gap = pause * pause_scale / max(0.6, speed ** 0.5)
             if gap > 0 and not cancelled():
-                emit(v.sample_rate, v.silence(gap, seed=len(piece)), 1.0)
+                emit(base.sample_rate, base.silence(gap, seed=len(piece)), 1.0)
         if held and not cancelled():
             for r, p_, g_ in held:
                 self._feedFloat(r, p_, g_)
+
+    # ---- letters, digits and common words, made ready while nothing is being spoken
+    def _prefillLoop(self, voice_id):
+        time.sleep(15)                                              # let NVDA and the voice settle first
+        while self._alive and voice_id == self._voice:
+            sig = (voice_id, self._rate, self._pitch, self._variation, tuple(common.installed()))
+            if sig != self._prefilled:
+                if time.time() - self._lastSpeak < 8:
+                    time.sleep(2)
+                    continue
+                self._prefilled = sig
+                self._prefillOnce(voice_id)
+            time.sleep(5)
+
+    def _prefillOnce(self, voice_id):
+        base = common.load_voice(voice_id)
+        speed = 2.0 ** ((self._rate - 50) / 35.0)
+        ratio = 2.0 ** ((self._pitch - 50) / 100.0)
+        var = max(0.0, self._variation / 50.0)
+        own = "hi" if base.lang in scripts.DEVANAGARI else base.lang
+        items = []
+        for lo, hi, lang in scripts._RANGES:
+            if lang == own:
+                items += [(chr(cp), base.lang) for cp in range(lo, hi + 1) if chr(cp).isalpha()]
+        items += [(t, "en") for t in self._COMMON]
+        cancelled = lambda: self._stopPrefill or not self._alive or voice_id != self._voice
+        for text, lang in items:
+            while self._alive and (time.time() - self._lastSpeak < 8 or not self._q.empty()):
+                time.sleep(1.0)
+            if not self._alive or voice_id != self._voice:
+                return
+            voice, v = self._voiceForLang(base, lang)
+            self._stopPrefill = False
+            self._prefillBusy = True
+            try:
+                self._getPcm(voice, v, text, speed, ratio, var, cancelled, blocking=False)
+            except Cancelled:
+                pass
+            except Exception:
+                log.error("Ninada TTS: preparing a sound failed", exc_info=True)
+            finally:
+                self._prefillBusy = False
+            time.sleep(0.1)
+        log.info("Ninada TTS: letters and common words are ready")

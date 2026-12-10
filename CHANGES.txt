@@ -1,4 +1,9 @@
-1.0.1 (changes since 1.0.0):
-- ninada.py: _speakText speaks in pieces that grow with the queued sound and waits a little before the first sound on a slow computer; speed and speech-per-character are measured.
-- voice.py: new function take().
-- manifest.ini (version), readme.html.
+1.1.0 (changes since 1.0.1)
+NEW _ninada/scripts.py: which language each part of a text is in (from its letters); digits and Latin letters = English
+NEW _ninada/english.py: acronyms spelled letter by letter (NVDA -> en vee dee ay)
+NEW _ninada/espeak_fallback.py: eSpeak NG English when no Ninada English voice is downloaded
+NEW _ninada/render.py: text to a WAV file in the Downloads folder
+NEW _ninada/espeak/: a 1.4 MB English-only copy of eSpeak NG (binary, copied from the MMS TTS add-on, not in this zip)
+CHG ninada.py: _speakText pieces by language, English/eSpeak segments made beside the neural voice, sound of an earlier text counts for the start gate; _getPcm; preparation of letters, digits and common words; the English voice is loaded at start
+CHG ninadaSetup/__init__.py: menu Tools > Ninada settings > Voice manager / Text to audio; TextToAudioDialog
+CHG manifest.ini, readme.html

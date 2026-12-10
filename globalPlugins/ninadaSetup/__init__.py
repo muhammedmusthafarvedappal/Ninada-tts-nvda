@@ -18,6 +18,7 @@ import wx
 from logHandler import log
 
 from synthDrivers._ninada import common
+from synthDrivers._ninada import render
 
 PYPI_URL = os.environ.get("NINADA_PYPI_URL", "https://pypi.org/pypi/%s/json")
 _UA = {"User-Agent": "NVDA-NinadaTTS-manager"}
@@ -243,13 +244,83 @@ class VoiceManager(wx.Dialog):
         self.voiceList.SetFocus()
 
 
+class TextToAudioDialog(wx.Dialog):
+    """Paste or type a text, choose the voice, and save it as an audio file in the Downloads folder."""
+
+    def __init__(self, parent):
+        super().__init__(parent, title="Ninada - text to audio")
+        self.ids = common.installed()
+        sizer = wx.BoxSizer(wx.VERTICAL)
+        sizer.Add(wx.StaticText(self, label="&Text (paste it here):"), 0, wx.ALL, 8)
+        self.text = wx.TextCtrl(self, style=wx.TE_MULTILINE, size=(520, 240))
+        sizer.Add(self.text, 1, wx.EXPAND | wx.LEFT | wx.RIGHT, 8)
+        sizer.Add(wx.StaticText(self, label="&Voice (language):"), 0, wx.LEFT | wx.TOP, 8)
+        self.voice = wx.Choice(self, choices=[common.voice_info(v)[3] for v in self.ids])
+        last = common.get_last_voice()
+        self.voice.SetSelection(self.ids.index(last) if last in self.ids else 0)
+        sizer.Add(self.voice, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(wx.StaticText(self, label="S&peed (50 = normal):"), 0, wx.LEFT, 8)
+        self.speed = wx.Slider(self, value=50, minValue=0, maxValue=100)
+        sizer.Add(self.speed, 0, wx.EXPAND | wx.ALL, 8)
+        row = wx.BoxSizer(wx.HORIZONTAL)
+        self.save = wx.Button(self, label="&Save as audio file")
+        self.close = wx.Button(self, wx.ID_CANCEL, label="&Close")
+        row.Add(self.save, 0, wx.ALL, 8)
+        row.Add(self.close, 0, wx.ALL, 8)
+        sizer.Add(row, 0, wx.ALIGN_RIGHT)
+        self.SetSizerAndFit(sizer)
+        self.CenterOnScreen()
+        self.save.SetDefault()
+        self.save.Bind(wx.EVT_BUTTON, self._onSave)
+
+    def _onSave(self, evt):
+        text = self.text.GetValue().strip()
+        if not text:
+            gui.messageBox("There is no text.", "Ninada - text to audio", wx.OK | wx.ICON_INFORMATION)
+            return
+        if not self.ids or not common.ready():
+            gui.messageBox("Download a voice first (Voice manager).", "Ninada - text to audio", wx.OK | wx.ICON_INFORMATION)
+            return
+        voice_id = self.ids[max(0, self.voice.GetSelection())]
+        speed = self.speed.GetValue()
+        progress = ProgressDialog(self)
+        progress.SetTitle("Making the audio file")
+        result = []
+        flag = {"cancel": False}
+
+        def report(f):
+            wx.CallAfter(progress.update, f, "Making the audio")
+
+        def worker():
+            try:
+                result.append(render.render_to_wav(text, voice_id, speed, report, lambda: flag["cancel"]))
+            except Exception as ex:
+                log.error("Ninada text to audio failed", exc_info=True)
+                result.append(ex)
+            finally:
+                wx.CallAfter(progress.EndModal, wx.ID_OK)
+
+        threading.Thread(target=worker, daemon=True, name="ninada-render").start()
+        progress.ShowModal()
+        progress.Destroy()
+        if result and not isinstance(result[0], Exception):
+            gui.messageBox("Saved: %s" % result[0], "Ninada - text to audio", wx.OK | wx.ICON_INFORMATION)
+        else:
+            gui.messageBox("It failed: %s" % (result[0] if result else "unknown error"), "Ninada - text to audio",
+                           wx.OK | wx.ICON_ERROR)
+
+
 class GlobalPlugin(globalPluginHandler.GlobalPlugin):
     def __init__(self):
         super().__init__()
         self._open = False
         tools = gui.mainFrame.sysTrayIcon.toolsMenu
-        self._item = tools.Append(wx.ID_ANY, "Ninada voices...")
-        gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onMenu, self._item)
+        self._menu = wx.Menu()
+        itemVoices = self._menu.Append(wx.ID_ANY, "Voice manager...")
+        itemAudio = self._menu.Append(wx.ID_ANY, "Text to audio...")
+        self._item = tools.AppendSubMenu(self._menu, "Ninada settings")
+        gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onMenu, itemVoices)
+        gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onAudio, itemAudio)
         threading.Thread(target=self._preload, daemon=True, name="ninada-preload").start()
         wx.CallLater(8000, self._startupCheck)
 
@@ -281,6 +352,25 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
                     self._onMenu(None)
         except Exception:
             log.error("Ninada TTS: startup check failed", exc_info=True)
+
+    def _onAudio(self, evt):
+        if self._open:
+            return
+        self._open = True
+        try:
+            try:
+                gui.mainFrame.prePopup()
+            except Exception:
+                pass
+            dlg = TextToAudioDialog(gui.mainFrame)
+            dlg.ShowModal()
+            dlg.Destroy()
+            try:
+                gui.mainFrame.postPopup()
+            except Exception:
+                pass
+        finally:
+            self._open = False
 
     def _onMenu(self, evt):
         if self._open:
