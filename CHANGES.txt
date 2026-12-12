@@ -1,9 +1,10 @@
-1.1.0 (changes since 1.0.1)
-NEW _ninada/scripts.py: which language each part of a text is in (from its letters); digits and Latin letters = English
-NEW _ninada/english.py: acronyms spelled letter by letter (NVDA -> en vee dee ay)
-NEW _ninada/espeak_fallback.py: eSpeak NG English when no Ninada English voice is downloaded
-NEW _ninada/render.py: text to a WAV file in the Downloads folder
-NEW _ninada/espeak/: a 1.4 MB English-only copy of eSpeak NG (binary, copied from the MMS TTS add-on, not in this zip)
-CHG ninada.py: _speakText pieces by language, English/eSpeak segments made beside the neural voice, sound of an earlier text counts for the start gate; _getPcm; preparation of letters, digits and common words; the English voice is loaded at start
-CHG ninadaSetup/__init__.py: menu Tools > Ninada settings > Voice manager / Text to audio; TextToAudioDialog
+1.2.0 (changes since 1.1.0)
+NEW numbers.py: numbers in the language of the voice (digit by digit, Hindi whole numbers, Indian digits)
+CHG common.py: no Ninada English voices; built-in voice english_gb (eSpeak NG en-gb+max)
+CHG voice.py: EspeakVoice, trim_silence (silence at the ends of every piece is cut)
+CHG english.py: acronyms as eSpeak phonemes, symbol_names (typed symbols)
+CHG scripts.py: digits are neutral (they belong to the words around them)
+CHG espeak_fallback.py: voice en-gb+max
+CHG ninada.py: all English by eSpeak, numbers expanded, symbols named, no eSpeak program started for a cancelled text, start-up without onnxruntime and with retries
+CHG render.py, ninadaSetup/__init__.py: Browse button for the folder (default Downloads)
 CHG manifest.ini, readme.html

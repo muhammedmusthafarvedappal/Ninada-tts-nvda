@@ -27,7 +27,6 @@ HF_BASE = os.environ.get("NINADA_HF_BASE", "https://huggingface.co/gnumanth/nina
 
 # code, English name, NVDA language, size in bytes of the mobile model (male, female)
 LANGS = [
-    ("en", "English (Indian)", "en_IN", (22735530, 22735530)),
     ("hi", "Hindi", "hi_IN", (22739058, 22739058)),
     ("ml", "Malayalam", "ml_IN", (22735334, 22735334)),
     ("ta", "Tamil", "ta_IN", (22727492, 22727492)),
@@ -52,6 +51,8 @@ def all_voices():
 
 
 _BY_ID = {v[0]: v for v in all_voices()}
+BUILTIN = "english_gb"
+_BY_ID[BUILTIN] = (BUILTIN, "en", "male", "English (Great Britain), eSpeak Max", "en_GB", 0)
 
 
 def voice_info(voice_id):
@@ -63,6 +64,8 @@ def model_path(voice_id):
 
 
 def _complete(voice_id):
+    if voice_id == BUILTIN:
+        return True
     p = model_path(voice_id)
     try:
         size = os.path.getsize(p)
@@ -74,7 +77,8 @@ def _complete(voice_id):
 
 
 def installed():
-    return [v[0] for v in all_voices() if _complete(v[0])]
+    """The built-in English voice first, then the downloaded voices."""
+    return [BUILTIN] + [v[0] for v in all_voices() if _complete(v[0])]
 
 
 def get_last_voice():
@@ -164,8 +168,8 @@ def load_voice(voice_id):
     with _LOCK:
         v = _ENGINES.get(voice_id)
         if v is None:
-            from .voice import NinadaVoice
-            v = _ENGINES[voice_id] = NinadaVoice(voice_id)
+            from .voice import EspeakVoice, NinadaVoice
+            v = _ENGINES[voice_id] = EspeakVoice() if voice_id == BUILTIN else NinadaVoice(voice_id)
             while len(_ENGINES) > 3:
                 _ENGINES.popitem(last=False)
         else:

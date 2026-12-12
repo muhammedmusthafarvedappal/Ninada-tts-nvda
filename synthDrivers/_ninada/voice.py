@@ -11,6 +11,42 @@ class Cancelled(Exception):
     pass
 
 
+def trim_silence(np, pcm, sr, keep=0.03):
+    """Cut the silence at the beginning and the end of a piece (the model adds some): no gaps between pieces."""
+    if pcm is None or len(pcm) < sr * 0.1:
+        return pcm
+    a = np.abs(pcm)
+    thr = max(0.004, 0.02 * float(a.max()))
+    idx = np.nonzero(a > thr)[0]
+    if len(idx) == 0:
+        return pcm
+    k = int(keep * sr)
+    return pcm[max(0, idx[0] - k):min(len(pcm), idx[-1] + k)]
+
+
+class EspeakVoice(object):
+    """The built-in English (Great Britain) voice: eSpeak NG, variant Max. It needs no download."""
+
+    def __init__(self):
+        self.voice_id = common.BUILTIN
+        self.lang = "en"
+        self.gender = "male"
+        self.nvda_lang = "en_GB"
+        self.sample_rate = 24000
+        self.np = common.import_numpy()
+
+    def abort(self):
+        pass
+
+    def target_lang(self, piece):
+        return "en"
+
+    def silence(self, seconds, seed=1337):
+        return self.np.zeros(int(seconds * self.sample_rate), dtype=self.np.float32)
+
+    take = staticmethod(lambda text, max_chars: NinadaVoice.take(text, max_chars))
+
+
 class NinadaVoice(object):
     def __init__(self, voice_id):
         info = common.voice_info(voice_id)
@@ -79,6 +115,7 @@ class NinadaVoice(object):
                 raise Cancelled()
             raise
         pcm = np.asarray(out[0], dtype=np.float32).reshape(-1).copy()
+        self._raw_len = len(pcm)
         pcm, self._dc_state = self._dc(pcm, r=0.9965, state=self._dc_state)
         n = len(pcm)
         if n > 0:

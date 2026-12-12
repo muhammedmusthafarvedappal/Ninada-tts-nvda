@@ -13,7 +13,7 @@ def char_lang(ch, own):
     """'en' for Latin letters and digits, the language of an Indian script, or None (space, punctuation)."""
     o = ord(ch)
     if o < 128:
-        return "en" if ch.isalnum() else None
+        return "en" if ch.isalpha() else None                   # digits and marks belong to the words around them
     for lo, hi, lang in _RANGES:
         if lo <= o <= hi:
             if lang == "hi" and own in DEVANAGARI:

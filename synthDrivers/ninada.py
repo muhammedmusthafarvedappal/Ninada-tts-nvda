@@ -17,8 +17,8 @@ from synthDriverHandler import SynthDriver, VoiceInfo, synthDoneSpeaking, synthI
 
 from concurrent.futures import ThreadPoolExecutor
 
-from ._ninada import common, english, espeak_fallback, scripts
-from ._ninada.voice import Cancelled
+from ._ninada import common, english, espeak_fallback, numbers, scripts
+from ._ninada.voice import Cancelled, trim_silence
 
 
 def _numeric(id_, label, default):
@@ -93,18 +93,21 @@ class SynthDriver(SynthDriver):
 
     def __init__(self):
         super().__init__()
-        if not common.ready():
-            msg = "Ninada TTS needs numpy and onnxruntime, which have not been downloaded yet. Open the NVDA menu, Tools, Ninada voices."
-            log.error(msg)
-            raise RuntimeError(msg)
-        self._np = common.import_numpy()
+        self._np = None
+        for attempt in range(4):                     # just after Windows starts, antivirus programs may block files
+            try:
+                self._np = common.import_numpy()
+                break
+            except Exception:
+                log.error("Ninada TTS: numpy could not be loaded (try %d)" % (attempt + 1), exc_info=True)
+                time.sleep(1.5)
+        if self._np is None:
+            raise RuntimeError("Ninada TTS needs numpy, which has not been downloaded yet. Open the NVDA menu, "
+                               "Tools, Ninada settings, Voice manager.")
         self._ready = common.installed()
-        if not self._ready:
-            msg = "No Ninada voice has been downloaded yet. Open the NVDA menu, Tools, Ninada voices."
-            log.error(msg)
-            raise RuntimeError(msg)
         last = common.get_last_voice()
-        self._voice = last or self._ready[0]
+        indian = [v for v in self._ready if v != common.BUILTIN]
+        self._voice = last or (indian[0] if indian else self._ready[0])
         common.set_last_voice(self._voice)
         self._rate = 50
         self._pitch = 50
@@ -314,10 +317,14 @@ class SynthDriver(SynthDriver):
         try:
             self._trimDiskCache()
             v = common.load_voice(voice_id)
-            v.synth("a", 1.0, 1.0)
-            en = "en" + ("_female" if v.gender == "female" else "")
-            if v.lang != "en" and en in common.installed():       # English words and numbers use it: have it ready
-                common.load_voice(en).synth("a", 1.0, 1.0)
+            if voice_id != common.BUILTIN:
+                for attempt in range(4):
+                    try:
+                        v.synth("a", 1.0, 1.0)
+                        break
+                    except Exception:
+                        log.error("Ninada TTS: the voice is not ready yet (try %d)" % (attempt + 1), exc_info=True)
+                        time.sleep(2.0)
             self._prefillLoop(voice_id)
         except Exception:
             log.error("Ninada TTS: preparing %s failed" % voice_id, exc_info=True)
@@ -381,12 +388,14 @@ class SynthDriver(SynthDriver):
 
     def _voiceForLang(self, base, lang):
         """(voice id or 'espeak', voice) that speaks a piece of this language for the chosen voice."""
-        if lang == base.lang or lang is None:
+        if lang == "en" or lang is None and base.voice_id == common.BUILTIN:
+            return "espeak", None                      # English is always spoken by eSpeak NG (Great Britain, Max)
+        if lang is None or lang == base.lang:
             return base.voice_id, base
-        other = lang + self._suffix(base)
-        if other in common.installed():
-            return other, common.load_voice(other)
-        if lang == "en" and espeak_fallback.available():          # no Ninada English voice: NVDA's own eSpeak
+        for other in (lang + self._suffix(base), lang, lang + "_female"):
+            if other in common.installed():
+                return other, common.load_voice(other)
+        if base.voice_id == common.BUILTIN:
             return "espeak", None
         return base.voice_id, base
 
@@ -403,7 +412,9 @@ class SynthDriver(SynthDriver):
             try:
                 t0 = time.time()
                 if voice_id == "espeak":
-                    res = espeak_fallback.speak(text, speed / ratio, 1.0)
+                    if cancelled():
+                        return None
+                    res = espeak_fallback.speak(english.to_espeak(text), speed / ratio, 1.0)
                     if not res:
                         return None
                     rate, raw = res
@@ -420,6 +431,7 @@ class SynthDriver(SynthDriver):
                 if abs(ratio - 1.0) > 0.01 and voice_id != "espeak":
                     n = max(2, int(len(pcm) / ratio))
                     pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
+                pcm = trim_silence(np, pcm, sr)
                 secs = len(pcm) / float(sr)
                 if secs > 0.3 and voice_id != "espeak" and not self._prefillBusy:
                     took = time.time() - t0
@@ -449,6 +461,9 @@ class SynthDriver(SynthDriver):
         gain = (P["vol"] / 100.0) ** 1.6
         pause_scale = P["gap"] / 50.0
         cancelled = lambda: gen != self._gen
+        names = english.symbol_names(text)
+        if names:                                              # only symbols (typing): say their names
+            text = names
         base = common.load_voice(P["voice"])
         est_total = len(text) * self._spc / speed
         need = 0.0 if self._rtf * 1.15 <= 1.0 else max(0.0, est_total * (1.0 - 1.0 / (self._rtf * 1.15)))
@@ -485,8 +500,8 @@ class SynthDriver(SynthDriver):
             for lang, seg in scripts.split_languages(piece, base.lang):
                 if not seg.strip() or cancelled():
                     continue
-                if lang == "en":
-                    seg = english.prepare(seg)         # acronyms are spelled: NVDA -> en vee dee ay
+                if lang != "en":
+                    seg = numbers.expand(seg, lang)            # 63 -> the words of the language
                 voice_id, v = self._voiceForLang(base, lang)
                 if voice_id == "espeak":               # made by another program, at the same time as the rest
                     jobs.append((voice_id, v, self._pool.submit(self._getPcm, voice_id, v, seg, speed, ratio, var,

@@ -4,7 +4,8 @@ import os
 import time
 import wave
 
-from . import common, english, espeak_fallback, scripts
+from . import common, english, espeak_fallback, numbers, scripts
+from .voice import trim_silence
 
 
 def downloads_folder():
@@ -17,6 +18,7 @@ def downloads_folder():
 
 
 def render_to_wav(text, voice_id, rate_percent=50, progress=lambda f: None, cancel=lambda: False, out_dir=None):
+    out_dir = out_dir or None
     """Make the audio file. Returns its path. rate_percent: 0..100, 50 = normal speed."""
     np = common.import_numpy()
     base = common.load_voice(voice_id)
@@ -30,33 +32,36 @@ def render_to_wav(text, voice_id, rate_percent=50, progress=lambda f: None, canc
         if cancel():
             raise RuntimeError("cancelled")
         piece, pause, rest = base.take(rest, 150)
+        names = english.symbol_names(piece)
+        piece = names or piece
         done += len(piece)
         if piece:
             for lang, seg in scripts.split_languages(piece, base.lang):
                 if not seg.strip():
                     continue
-                if lang == "en":
-                    seg = english.prepare(seg)
+                if lang != "en":
+                    seg = numbers.expand(seg, lang)
                 v = base
                 use_espeak = False
-                if lang != base.lang:
-                    other = lang + suffix
-                    if other in common.installed():
-                        v = common.load_voice(other)
-                    elif lang == "en" and espeak_fallback.available():
-                        use_espeak = True
+                if lang == "en" or (base.voice_id == common.BUILTIN and lang == base.lang):
+                    use_espeak = True
+                elif lang != base.lang:
+                    for other in (lang + suffix, lang, lang + "_female"):
+                        if other in common.installed():
+                            v = common.load_voice(other)
+                            break
                 if use_espeak:
-                    res = espeak_fallback.speak(seg, speed, 1.0)
+                    res = espeak_fallback.speak(english.to_espeak(seg), speed, 1.0)
                     if res:
                         rate, raw = res
                         pcm = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
                         n = max(2, int(len(pcm) * 24000.0 / rate))
                         pcm = np.interp(np.linspace(0, len(pcm) - 1, n), np.arange(len(pcm)), pcm).astype(np.float32)
-                        chunks.append(pcm * (0.9 / max(0.05, float(np.abs(pcm).max()))))
+                        chunks.append(trim_silence(np, pcm * (0.9 / max(0.05, float(np.abs(pcm).max()))), 24000))
                 else:
-                    pcm = v.synth(seg, speed, 1.0, cancel)
+                    pcm = v.synth(seg, speed, 1.0, cancel) if v is not base or base.voice_id != common.BUILTIN else None
                     if pcm is not None:
-                        chunks.append(pcm)
+                        chunks.append(trim_silence(np, pcm, v.sample_rate))
             if pause > 0:
                 chunks.append(base.silence(pause / max(0.6, speed ** 0.5), seed=len(piece)))
         progress(min(1.0, done / float(total)))

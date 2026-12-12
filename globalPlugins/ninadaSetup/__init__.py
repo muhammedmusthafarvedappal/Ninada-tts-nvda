@@ -262,6 +262,14 @@ class TextToAudioDialog(wx.Dialog):
         sizer.Add(wx.StaticText(self, label="S&peed (50 = normal):"), 0, wx.LEFT, 8)
         self.speed = wx.Slider(self, value=50, minValue=0, maxValue=100)
         sizer.Add(self.speed, 0, wx.EXPAND | wx.ALL, 8)
+        sizer.Add(wx.StaticText(self, label="Save in &folder (empty: your Downloads folder):"), 0, wx.LEFT, 8)
+        folderRow = wx.BoxSizer(wx.HORIZONTAL)
+        self.folder = wx.TextCtrl(self)
+        self.browse = wx.Button(self, label="&Browse...")
+        folderRow.Add(self.folder, 1, wx.EXPAND | wx.RIGHT, 6)
+        folderRow.Add(self.browse, 0)
+        sizer.Add(folderRow, 0, wx.EXPAND | wx.ALL, 8)
+        self.browse.Bind(wx.EVT_BUTTON, self._onBrowse)
         row = wx.BoxSizer(wx.HORIZONTAL)
         self.save = wx.Button(self, label="&Save as audio file")
         self.close = wx.Button(self, wx.ID_CANCEL, label="&Close")
@@ -273,13 +281,18 @@ class TextToAudioDialog(wx.Dialog):
         self.save.SetDefault()
         self.save.Bind(wx.EVT_BUTTON, self._onSave)
 
+    def _onBrowse(self, evt):
+        dlg = wx.DirDialog(self, "Choose the folder for the audio file", defaultPath=self.folder.GetValue() or "")
+        if dlg.ShowModal() == wx.ID_OK:
+            self.folder.SetValue(dlg.GetPath())
+        dlg.Destroy()
+
     def _onSave(self, evt):
         text = self.text.GetValue().strip()
         if not text:
             gui.messageBox("There is no text.", "Ninada - text to audio", wx.OK | wx.ICON_INFORMATION)
             return
-        if not self.ids or not common.ready():
-            gui.messageBox("Download a voice first (Voice manager).", "Ninada - text to audio", wx.OK | wx.ICON_INFORMATION)
+        if not self.ids:
             return
         voice_id = self.ids[max(0, self.voice.GetSelection())]
         speed = self.speed.GetValue()
@@ -293,7 +306,10 @@ class TextToAudioDialog(wx.Dialog):
 
         def worker():
             try:
-                result.append(render.render_to_wav(text, voice_id, speed, report, lambda: flag["cancel"]))
+                folder = self.folder.GetValue().strip()
+                if folder and not os.path.isdir(folder):
+                    folder = ""
+                result.append(render.render_to_wav(text, voice_id, speed, report, lambda: flag["cancel"], folder or None))
             except Exception as ex:
                 log.error("Ninada text to audio failed", exc_info=True)
                 result.append(ex)
@@ -336,7 +352,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         try:
             time.sleep(3)
             voice = common.get_last_voice() or next(iter(common.installed()), None)
-            if voice and common.ready():
+            if voice and (voice == common.BUILTIN or common.ready()):
                 t0 = time.time()
                 v = common.load_voice(voice)
                 v.synth("a", 1.0, 1.0)
@@ -346,7 +362,7 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _startupCheck(self):
         try:
-            if not common.installed() and not self._open:
+            if len(common.installed()) <= 1 and not self._open:
                 if gui.messageBox("Ninada TTS needs a voice from the internet. Open the voice manager now?",
                                   "Ninada TTS", wx.YES_NO | wx.ICON_QUESTION) == wx.YES:
                     self._onMenu(None)

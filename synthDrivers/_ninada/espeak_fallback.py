@@ -47,7 +47,7 @@ def available():
     return os.path.isfile(EXE)
 
 
-def speak(text, speed=1.0, pitch=1.0, voice="en-us"):
+def speak(text, speed=1.0, pitch=1.0, voice="en-gb+max"):
     """(sample rate, int16 bytes) of the text, or None."""
     _prepare_runtime()
     si, flags = None, 0
