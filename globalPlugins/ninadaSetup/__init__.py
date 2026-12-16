@@ -78,6 +78,19 @@ def install_wheel(package, top_dirs, check, report, cancel=lambda: False):
         raise RuntimeError("%s was downloaded but NVDA cannot load it (see the NVDA log)" % package)
 
 
+def _own(package):
+    return os.path.isdir(os.path.join(common.LIB, package))
+
+
+def install_own_libraries(report=lambda f, t="": None):
+    """numpy and onnxruntime into the folder of this add-on (the ones of other add-ons are not relied upon)."""
+    if not _own("numpy"):
+        install_wheel("numpy", ("numpy/", "numpy.libs/"), _numpy_ok, lambda f: report(0.4 * f, "numpy"))
+    if not _own("onnxruntime"):
+        install_wheel("onnxruntime", ("onnxruntime/",), lambda: common.import_onnxruntime() is not None,
+                      lambda f: report(0.4 + 0.6 * f, "onnxruntime"))
+
+
 def _numpy_ok():
     try:
         common.import_numpy()
@@ -89,8 +102,8 @@ def _numpy_ok():
 def download_voice(voice_id, report, cancel=lambda: False):
     """numpy and onnxruntime if they are missing, then the model. report(fraction, text)."""
     info = common.voice_info(voice_id)
-    need_np = not _numpy_ok()
-    need_ort = common.import_onnxruntime() is None
+    need_np = not _own("numpy")                  # always its own copy: other add-ons may be removed one day
+    need_ort = not _own("onnxruntime")
     w_np = 0.05 if need_np else 0.0
     w_ort = 0.10 if need_ort else 0.0
     done = 0.0
@@ -334,6 +347,8 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
         self._menu = wx.Menu()
         itemVoices = self._menu.Append(wx.ID_ANY, "Voice manager...")
         itemAudio = self._menu.Append(wx.ID_ANY, "Text to audio...")
+        itemPron = self._menu.Append(wx.ID_ANY, "Pronunciation dictionary...")
+        gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onPron, itemPron)
         self._item = tools.AppendSubMenu(self._menu, "Ninada settings")
         gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onMenu, itemVoices)
         gui.mainFrame.sysTrayIcon.Bind(wx.EVT_MENU, self._onAudio, itemAudio)
@@ -362,12 +377,29 @@ class GlobalPlugin(globalPluginHandler.GlobalPlugin):
 
     def _startupCheck(self):
         try:
+            if len(common.installed()) > 1 and not (_own("numpy") and _own("onnxruntime")):
+                threading.Thread(target=self._ownLibraries, daemon=True, name="ninada-libs").start()
             if len(common.installed()) <= 1 and not self._open:
                 if gui.messageBox("Ninada TTS needs a voice from the internet. Open the voice manager now?",
                                   "Ninada TTS", wx.YES_NO | wx.ICON_QUESTION) == wx.YES:
                     self._onMenu(None)
         except Exception:
             log.error("Ninada TTS: startup check failed", exc_info=True)
+
+    def _ownLibraries(self):
+        try:
+            install_own_libraries()
+            log.info("Ninada TTS: its own numpy and onnxruntime are in place")
+        except Exception:
+            log.error("Ninada TTS: could not make its own copy of numpy and onnxruntime", exc_info=True)
+
+    def _onPron(self, evt):
+        from synthDrivers._ninada import pron
+        pron._load()                                         # makes the file with its explanation if it is not there
+        try:
+            os.startfile(pron.PATH)
+        except Exception:
+            gui.messageBox("The file is: %s" % pron.PATH, "Ninada - pronunciation dictionary")
 
     def _onAudio(self, evt):
         if self._open:

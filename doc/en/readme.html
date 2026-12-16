@@ -39,4 +39,12 @@
 <li><strong>Start-up</strong> tries again if files are busy right after Windows starts, so NVDA no longer falls back to OneCore voices.</li>
 <li><strong>Text to audio</strong> has a Browse button for the folder; without a choice the file goes to the Downloads folder.</li>
 </ul>
+<h2>Version 1.2.1</h2>
+<ul>
+<li><strong>Dates</strong> such as 12/05/2026 or 2026-05-12 are read as day, month name and year (month names of the language; Hindi as whole numbers).</li>
+<li><strong>Whole numbers in any language:</strong> make the file <code>numbers\&lt;code&gt;.txt</code> (for Odia <code>or.txt</code>) in the NinadaTTS folder in your NVDA settings folder, with the words of 0 to 99, one per line (100 lines). Then numbers up to 99, and the day and month in dates, are read as whole numbers.</li>
+<li><strong>Pronunciation dictionary:</strong> Tools, Ninada settings, Pronunciation dictionary opens the file <code>pronunciation.txt</code>; one line per word: <code>word = how it should be written for the voice</code>.</li>
+<li><strong>Better quality in long texts:</strong> pieces are at most 100 characters (very long pieces made the voice worse), and the first sound waits a little longer on a slow computer, so there are fewer breaks and dropouts.</li>
+<li><strong>Its own numpy and onnxruntime:</strong> the add-on keeps its own copy (it downloads it at the next start if only another add-on's copy was used before), so removing another add-on never confuses it.</li>
+</ul>
 </body></html>

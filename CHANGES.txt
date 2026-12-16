@@ -1,10 +1,7 @@
-1.2.0 (changes since 1.1.0)
-NEW numbers.py: numbers in the language of the voice (digit by digit, Hindi whole numbers, Indian digits)
-CHG common.py: no Ninada English voices; built-in voice english_gb (eSpeak NG en-gb+max)
-CHG voice.py: EspeakVoice, trim_silence (silence at the ends of every piece is cut)
-CHG english.py: acronyms as eSpeak phonemes, symbol_names (typed symbols)
-CHG scripts.py: digits are neutral (they belong to the words around them)
-CHG espeak_fallback.py: voice en-gb+max
-CHG ninada.py: all English by eSpeak, numbers expanded, symbols named, no eSpeak program started for a cancelled text, start-up without onnxruntime and with retries
-CHG render.py, ninadaSetup/__init__.py: Browse button for the folder (default Downloads)
+1.2.1 (changes since 1.2.0)
+NEW pron.py: editable pronunciation dictionary (pronunciation.txt)
+CHG numbers.py: expand_dates(), MONTHS, optional number tables numbers/<code>.txt (0-99)
+CHG ninada.py: pieces at most 100 characters, a careful first estimate of the speed (0.9) and a safer start gate, the dictionary is applied
+CHG render.py: the dictionary, pieces of 100
+CHG ninadaSetup/__init__.py: own numpy/onnxruntime (_own, install_own_libraries, started in the background if missing), menu item Pronunciation dictionary
 CHG manifest.ini, readme.html

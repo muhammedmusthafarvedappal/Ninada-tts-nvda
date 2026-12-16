@@ -4,7 +4,7 @@ import os
 import time
 import wave
 
-from . import common, english, espeak_fallback, numbers, scripts
+from . import common, english, espeak_fallback, numbers, pron, scripts
 from .voice import trim_silence
 
 
@@ -25,13 +25,13 @@ def render_to_wav(text, voice_id, rate_percent=50, progress=lambda f: None, canc
     speed = 2.0 ** ((rate_percent - 50) / 35.0)
     suffix = "_female" if base.gender == "female" else ""
     chunks = []
-    rest = text.strip()
+    rest = pron.apply(text).strip()
     total = max(1, len(rest))
     done = 0
     while rest:
         if cancel():
             raise RuntimeError("cancelled")
-        piece, pause, rest = base.take(rest, 150)
+        piece, pause, rest = base.take(rest, 100)
         names = english.symbol_names(piece)
         piece = names or piece
         done += len(piece)

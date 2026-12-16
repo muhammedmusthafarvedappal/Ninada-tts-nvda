@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Numbers in the language of the voice: digit by digit in every Indian language (Odia, Malayalam, Tamil ...),
 and as a whole number in Hindi. Indian digits (୦୧୨ ०१२ ...) are understood too."""
+import os
 import re
 
 DIGITS = {
@@ -55,18 +56,87 @@ def _ascii_digits(text):
 
 
 def expand(text, lang):
-    """Numbers in the text -> words of the language."""
+    """Numbers (and dates) in the text -> words of the language."""
     words = DIGITS.get(lang)
     if not words:
         return text
-    text = _ascii_digits(text)
+    text = expand_dates(_ascii_digits(text), lang)
     text = re.sub(r"(?<=\d),(?=\d{2,3}\b)", "", text)             # 1,25,000 -> 125000
 
     def sub(m):
         s = m.group(0)
+        if len(s) <= 2 and not (len(s) > 1 and s[0] == "0") and (_table(lang) or lang == "hi"):
+            return _small(int(s), lang)
         if lang == "hi" and len(s) <= 9 and not (len(s) > 1 and s[0] == "0"):
             return " ".join(hindi_int(int(s)))
         return " ".join(words[int(c)] for c in s)
 
     return re.sub(r"\d+(?=[^\W\d_])", lambda m: sub(m) + " ", re.sub(r"\d+", lambda m: m.group(0), text)) \
         if False else re.sub(r"\d+", lambda m: sub(m) + (" " if m.end() < len(text) and text[m.end()].isalpha() else ""), text)
+
+
+MONTHS = {
+    "hi": "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर",
+    "sa": "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर",
+    "mr": "जानेवारी फेब्रुवारी मार्च एप्रिल मे जून जुलै ऑगस्ट सप्टेंबर ऑक्टोबर नोव्हेंबर डिसेंबर",
+    "bn": "জানুয়ারি ফেব্রুয়ারি মার্চ এপ্রিল মে জুন জুলাই আগস্ট সেপ্টেম্বর অক্টোবর নভেম্বর ডিসেম্বর",
+    "gu": "જાન્યુઆરી ફેબ્રુઆરી માર્ચ એપ્રિલ મે જૂન જુલાઈ ઑગસ્ટ સપ્ટેમ્બર ઑક્ટોબર નવેમ્બર ડિસેમ્બર",
+    "pa": "ਜਨਵਰੀ ਫ਼ਰਵਰੀ ਮਾਰਚ ਅਪ੍ਰੈਲ ਮਈ ਜੂਨ ਜੁਲਾਈ ਅਗਸਤ ਸਤੰਬਰ ਅਕਤੂਬਰ ਨਵੰਬਰ ਦਸੰਬਰ",
+    "or": "ଜାନୁଆରୀ ଫେବୃଆରୀ ମାର୍ଚ୍ଚ ଏପ୍ରିଲ ମଇ ଜୁନ ଜୁଲାଇ ଅଗଷ୍ଟ ସେପ୍ଟେମ୍ବର ଅକ୍ଟୋବର ନଭେମ୍ବର ଡିସେମ୍ବର",
+    "ta": "ஜனவரி பிப்ரவரி மார்ச் ஏப்ரல் மே ஜூன் ஜூலை ஆகஸ்ட் செப்டம்பர் அக்டோபர் நவம்பர் டிசம்பர்",
+    "te": "జనవరి ఫిబ్రవరి మార్చి ఏప్రిల్ మే జూన్ జూలై ఆగస్టు సెప్టెంబర్ అక్టోబర్ నవంబర్ డిసెంబర్",
+    "kn": "ಜನವರಿ ಫೆಬ್ರವರಿ ಮಾರ್ಚ್ ಏಪ್ರಿಲ್ ಮೇ ಜೂನ್ ಜುಲೈ ಆಗಸ್ಟ್ ಸೆಪ್ಟೆಂಬರ್ ಅಕ್ಟೋಬರ್ ನವೆಂಬರ್ ಡಿಸೆಂಬರ್",
+    "ml": "ജനുവരി ഫെബ്രുവരി മാർച്ച് ഏപ്രിൽ മേയ് ജൂൺ ജൂലൈ ഓഗസ്റ്റ് സെപ്റ്റംബർ ഒക്ടോബർ നവംബർ ഡിസംബർ",
+}
+MONTHS = {k: v.split() for k, v in MONTHS.items()}
+
+# A speaker of the language can make the file numbers/<code>.txt in the NinadaTTS folder: the words of 0 to 99,
+# one per line (100 lines). Then numbers up to 99 are read as whole numbers (days and months in dates too).
+_TABLES = {}
+
+
+def _table(lang):
+    if lang in _TABLES:
+        return _TABLES[lang]
+    words = None
+    try:
+        from . import common
+        with open(os.path.join(common.DATA, "numbers", lang + ".txt"), encoding="utf-8") as f:
+            lines = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        if len(lines) >= 100:
+            words = lines[:100]
+    except Exception:
+        pass
+    _TABLES[lang] = words
+    return words
+
+
+_DATE = re.compile(r"(?<!\d)(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{4})(?!\d)|(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)")
+
+
+def _small(n, lang):
+    t = _table(lang)
+    if t and 0 <= n <= 99:
+        return t[n]
+    if lang == "hi" and 0 <= n <= 99:
+        return " ".join(hindi_int(n))
+    return " ".join(DIGITS[lang][int(c)] for c in str(n))
+
+
+def expand_dates(text, lang):
+    """12/05/2026 -> day, month name, year. (Indian order: day first. 2026-05-12 is year first.)"""
+    months = MONTHS.get(lang)
+    if not months:
+        return text
+
+    def sub(m):
+        if m.group(1):
+            d, mo, y = int(m.group(1)), int(m.group(2)), m.group(3)
+        else:
+            y, mo, d = m.group(4), int(m.group(5)), int(m.group(6))
+        if not (1 <= mo <= 12 and 1 <= d <= 31):
+            return m.group(0)
+        year = " ".join(hindi_int(int(y))) if lang == "hi" else " ".join(DIGITS[lang][int(c)] for c in y)
+        return "%s %s %s" % (_small(d, lang), months[mo - 1], year)
+
+    return _DATE.sub(sub, _ascii_digits(text))

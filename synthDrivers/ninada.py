@@ -17,7 +17,7 @@ from synthDriverHandler import SynthDriver, VoiceInfo, synthDoneSpeaking, synthI
 
 from concurrent.futures import ThreadPoolExecutor
 
-from ._ninada import common, english, espeak_fallback, numbers, scripts
+from ._ninada import common, english, espeak_fallback, numbers, pron, scripts
 from ._ninada.voice import Cancelled, trim_silence
 
 
@@ -121,7 +121,7 @@ class SynthDriver(SynthDriver):
         self._prefillBusy = False
         self._stopPrefill = False
         self._prefilled = None
-        self._rtf = 0.5            # seconds of work per second of speech (measured while speaking)
+        self._rtf = 0.9            # seconds of work per second of speech (a careful start; measured while speaking)
         self._spc = 0.075          # seconds of speech per character (measured)
         self._gen = 0
         self._playEnd = 0.0
@@ -461,12 +461,13 @@ class SynthDriver(SynthDriver):
         gain = (P["vol"] / 100.0) ** 1.6
         pause_scale = P["gap"] / 50.0
         cancelled = lambda: gen != self._gen
+        text = pron.apply(text)                               # the editable pronunciation dictionary
         names = english.symbol_names(text)
         if names:                                              # only symbols (typing): say their names
             text = names
         base = common.load_voice(P["voice"])
         est_total = len(text) * self._spc / speed
-        need = 0.0 if self._rtf * 1.15 <= 1.0 else max(0.0, est_total * (1.0 - 1.0 / (self._rtf * 1.15)))
+        need = 0.0 if self._rtf * 1.3 <= 1.0 else max(0.0, est_total * (1.0 - 1.0 / (self._rtf * 1.3)))
         held, made, started = [], 0.0, False
         rest, first = text, True
 
@@ -491,7 +492,7 @@ class SynthDriver(SynthDriver):
             else:
                 lead = queued if started or first else made + queued
                 max_chars = int(max(0.5, lead) * 0.85 / (max(0.15, self._rtf) * self._spc / speed))
-                max_chars = max(30, min(150, max_chars))
+                max_chars = max(30, min(100, max_chars))          # long pieces make the voice worse
             first = False
             piece, pause, rest = base.take(rest, max_chars)
             if not piece:
